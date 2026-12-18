@@ -1,0 +1,78 @@
+schema_version: 2
+manifest_role: submitted-input
+profile: standalone
+app_id: io.github.nimiplatform.rapidraw
+public_slug: rapidraw
+carriers:
+  - managed-web
+  - web
+routing_mode: spa
+surface_tone: auto
+access_mode: guest-preview
+locales:
+  en:
+    display_name: RapidRAW
+    summary: Local-first non-destructive photo darkroom workstation with a live per-pixel canvas develop pipeline, real-time 64-bin RGB histogram, before/after split-wipe, film presets, XMP/JSON interchange, presets integration, and an on-demand AI Darkroom Colorist.
+  zh:
+    display_name: RapidRAW
+    summary: 本地优先的非破坏性暗房修图工作站，提供实时逐像素画布显影管线、64 档 RGB 直方图、前后分屏对比、精选胶片预设、XMP/JSON 预设导入导出、跨应用预设接口及按需 AI 暗房调色师。
+app_access:
+  - runtime.consume
+  - integration.provide
+ai_slots:
+  - slot_id: darkroom_colorist
+    capability_contract: text.generate
+    label: AI Darkroom Colorist
+    description: On-demand AI colorist and look designer that translates visual mood briefs into structured non-destructive darkroom grading parameters and saveable presets.
+    required: true
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4510
+  web:
+    command: pnpm run dev:web
+    local_port: 4510
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: present
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: present
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: false
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+metadata:
+  icon: assets/icon.png
+  author: Timon Käch and RapidRAW contributors; Nimi adaptation contributors
+  homepage_url: https://github.com/nimiplatform/RapidRAW
+  support_url: https://github.com/nimiplatform/RapidRAW/issues

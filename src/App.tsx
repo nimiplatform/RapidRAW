@@ -1,1355 +1,930 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
-  useMemo,
-  useLayoutEffect,
-} from 'react';
-import { createPortal } from 'react-dom';
-import { motion } from 'framer-motion';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useCloudStore } from './store/useCloudStore';
-import { ToastContainer, toast, Slide } from 'react-toastify';
-import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, MeasuringStrategy } from '@dnd-kit/core';
-import clsx from 'clsx';
-
-import TitleBar from './window/TitleBar';
-import FolderTree from './components/panel/right/FolderTree';
-import SettingsPanel from './components/panel/SettingsPanel';
-import ExportPanel from './components/panel/right/ExportPanel';
-import GlobalTooltip from './components/ui/GlobalTooltip';
-import AppModals from './components/modals/AppModals';
-
-import SidePanelArea from './components/panel/SidePanelArea';
-import { PANEL_ICONS } from './components/panel/PanelSwitcher';
-import DockedFilmstrip from './components/panel/DockedFilmstrip';
-import { ToolTileOverlay } from './components/ui/ToolTile';
-import { getDropPlacement, layoutCollisionDetection, type LayoutDropData } from './utils/layoutDrop';
-import Controls from './components/panel/right/ControlsPanel';
-import MetadataPanel from './components/panel/right/MetadataPanel';
-import CropPanel from './components/panel/right/CropPanel';
-import AdjustmentSliderResetProvider from './components/adjustments/AdjustmentSliderResetProvider';
-import LookSliderKeyframes from './components/video/inspector/LookSliderKeyframes';
-import MasksPanel from './components/panel/right/MasksPanel';
-import AIPanel from './components/panel/right/AIPanel';
-import PresetsPanel from './components/panel/right/PresetsPanel';
-import HistoryPanel from './components/panel/right/HistoryPanel';
-import TetheringPanel from './components/panel/right/TetheringPanel';
-import ProjectPanel from './components/video/ProjectPanel';
-import InspectorPanel from './components/video/inspector/InspectorPanel';
-import EffectsPanel from './components/video/EffectsPanel';
-import CaptionsPanel from './components/video/CaptionsPanel';
-import MixerPanel from './components/video/MixerPanel';
-import LookPanelFrame from './components/video/LookPanelFrame';
+  Columns2,
+  CopyPlus,
+  Download,
+  ImagePlus,
+  Moon,
+  RotateCcw,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
+import { AiColoristDrawer } from '@/components/AiColoristDrawer';
+import { DevelopPanel } from '@/components/DevelopPanel';
+import { FilmstripDock } from '@/components/FilmstripDock';
+import { LeftSidebar } from '@/components/LeftSidebar';
+import { RapidRawLogo } from '@/components/RapidRawLogo';
+import { ViewportStage } from '@/components/ViewportStage';
+import { clampAdjustments, DEFAULT_ADJUSTMENTS, developImageData } from '@/core/develop';
+import { computeHistogram } from '@/core/histogram';
+import { getStrings } from '@/core/i18n';
 import {
-  TimelineDragOverlay,
-  draggedPaths,
-  dropEffectOnTimeline,
-  dropMediaOnTimeline,
-} from './components/video/timeline/drop';
-import type { VideoDragData } from './components/video/EffectsPanel';
+  exportPresetsToJson,
+  exportPresetToXmp,
+  parsePresetFromXmp,
+  parsePresetsFromJson,
+} from '@/core/presets';
 import {
-  BIN_DRAG,
-  FileDropTarget,
-  ProjectThumbnails,
-  dropOnProject,
-  projectCloseGuard,
-  useVideoKind,
-} from './store/videoIntegration';
-
-import EditorView from './components/views/EditorView';
-import LibraryView from './components/views/LibraryView';
-
-import { ContextMenuProvider } from './context/ContextMenuContext';
-import { useSettingsStore } from './store/useSettingsStore';
+  PREVIEW_HEIGHT,
+  PREVIEW_WIDTH,
+  renderSyntheticSample,
+} from '@/core/samples';
+import { loadPersistedWorkspace, savePersistedWorkspace } from '@/core/storage';
+import type {
+  DevelopAdjustments,
+  DevelopPreset,
+  Locale,
+  PhotoItem,
+  PixelBuffer,
+  RapidRawWorkspaceState,
+} from '@/core/types';
+import type { AiDarkroomLook } from '@/nimi/colorist';
+import { attachRapidRawPresetsIntegrationProvider } from '@/nimi/presets-provider';
 import {
-  DEFAULT_BOTTOM_PANEL_HEIGHT,
-  DEFAULT_PANEL_WIDTH,
-  isPortraitLayout,
-  MAX_PANEL_WIDTH,
-  MAX_TIMELINE_SHARE,
-  defaultTimelineHeight,
-  getReopenedPanelWidth,
-  usableActivePanel,
-  useUIStore,
-} from './store/useUIStore';
-import { findAlbum, useLibraryStore } from './store/useLibraryStore';
-import { canvasToolState, useEditorStore } from './store/useEditorStore';
-import { useProcessStore } from './store/useProcessStore';
-import { useShallow } from 'zustand/react/shallow';
+  attachPassiveNimiLifecycle,
+  type NimiShellElement,
+  type RequireRuntimeFn,
+} from '@/nimi/runtime';
 
-import { requestThumbnails } from './utils/thumbnails';
-import { ImageDimensions } from './hooks/useImageRenderSize';
-import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { useTauriListeners } from './hooks/useTauriListeners';
-import { useFileOperations } from './hooks/useFileOperations';
-import { useAppContextMenus } from './hooks/useAppContextMenus';
-import { useSortedLibrary } from './hooks/useSortedLibrary';
-import { useImagePreloader } from './hooks/useImagePreloader';
-import { useAppNavigation } from './hooks/useAppNavigation';
-import { useExternalEditSession } from './hooks/useExternalEditSession';
-import ExternalEditBar from './components/panel/ExternalEditBar';
-import { Status } from './types/export';
+interface AppProps {
+  readonly initialWorkspace?: RapidRawWorkspaceState;
+  readonly requireRuntimeFn?: RequireRuntimeFn;
+  readonly shell?: NimiShellElement | null;
+}
 
-import { useEditorActions } from './hooks/useEditorActions';
-import { useLibraryActions } from './hooks/useLibraryActions';
-import { useProductivityActions } from './hooks/useProductivityActions';
+const MAX_UPLOAD_EDGE = 1080;
 
-import { useAppInitialization } from './hooks/useAppInitialization';
-import { useUserActivity } from './hooks/useUserActivity';
-import { useAndroidBackHandler } from './hooks/useAndroidBackHandler';
-import { useResolvedTheme } from './hooks/useResolvedTheme';
-import './i18n';
+function triggerBlobDownload(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-import { Invokes } from './types/invokes';
-import { ImageFile } from './types/library';
-import { LibraryViewMode, Theme, ThumbnailSize, ThumbnailAspectRatio } from './types/settings';
-import { Panel, PanelRegion } from './types/ui';
+function slugify(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gu, '-')
+      .replace(/^-|-$/gu, '')
+      .slice(0, 48) || 'rapidraw-export'
+  );
+}
 
-import ImageProcessingManager from './components/managers/ImageProcessingManager';
-import ImageLoaderManager from './components/managers/ImageLoaderManager';
-import { isImmichAlbumId } from './utils/immichApi';
-import { guardWindowClose, watchWindowClose } from './utils/windowClose';
-import { loadFolderChildren } from './utils/libraryOps';
-import { MODAL_ROOT_ID } from './utils/modalRoot';
-import { useImmichEvents } from './hooks/useImmichEvents';
-import { useLibraryNavigator } from './hooks/useLibraryNavigator';
-import LibraryFileDrop, { photoAtPoint } from './components/panel/right/LibraryFileDrop';
-import { dropNavigatorItem, dropPhotosOnNavigator, isNavigatorDrag } from './components/panel/right/navigatorDrag';
-import { isLibraryViewId, isPathsViewId } from './store/useNavigatorStore';
-import { setFolderOpener } from './store/useOrganizeStore';
-
-const DND_MEASURING = { droppable: { strategy: MeasuringStrategy.Always } };
-const LAYOUT_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
-const FOLDER_TREE_STYLE = { width: '100%', height: '100%' };
-
-const pointerOf = (event: Event | null) => {
-  const source = event as (Partial<PointerEvent> & { touches?: TouchList }) | null;
-  const x = source?.clientX ?? source?.touches?.[0]?.clientX;
-  const y = source?.clientY ?? source?.touches?.[0]?.clientY;
-  return x === undefined || y === undefined ? null : { x, y };
-};
-
-type Point = { x: number; y: number };
-
-type Grab = Point & { fx: number; fy: number };
-
-const grabOf = (e: { activatorEvent: Event | null; active: { rect: { current: { initial: DOMRect | null } } } }) => {
-  const start = pointerOf(e.activatorEvent);
-  const rect = e.active.rect.current.initial;
-  if (!start) return null;
-  const share = (offset: number, length: number) => (length > 0 ? Math.min(1, Math.max(0, offset / length)) : 0.5);
-  return {
-    ...start,
-    fx: rect ? share(start.x - rect.left, rect.width) : 0.5,
-    fy: rect ? share(start.y - rect.top, rect.height) : 0.5,
-  };
-};
-
-let lastPointer: Point | null = null;
-
-const trackPointer = (event: PointerEvent) => {
-  lastPointer = { x: event.clientX, y: event.clientY };
-};
-
-const dropPoint = (e: { activatorEvent: Event | null; delta: Point }): Point => {
-  if (lastPointer) return lastPointer;
-  const start = pointerOf(e.activatorEvent) ?? { x: 0, y: 0 };
-  return { x: start.x + e.delta.x, y: start.y + e.delta.y };
-};
-
-function CursorChip({ grab, children }: { grab: Grab | null; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const fx = grab?.fx ?? 0.5;
-    const fy = grab?.fy ?? 0.5;
-    const place = (x: number, y: number) => {
-      node.style.transform = `translate3d(${x - fx * node.offsetWidth}px, ${y - fy * node.offsetHeight}px, 0)`;
+function decodeImageFileToBuffer(
+  file: File,
+): Promise<{ readonly buffer: PixelBuffer; readonly dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        reject(new Error('Empty image data URL.'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error('Unsupported or corrupted image file.'));
+      img.onload = () => {
+        const scale = Math.min(1, MAX_UPLOAD_EDGE / Math.max(img.naturalWidth, img.naturalHeight, 1));
+        const width = Math.max(16, Math.round(img.naturalWidth * scale));
+        const height = Math.max(16, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas 2D context unavailable.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const imageData = ctx.getImageData(0, 0, width, height);
+        resolve({
+          buffer: {
+            width,
+            height,
+            data: new Uint8ClampedArray(imageData.data),
+          },
+          dataUrl,
+        });
+      };
+      img.src = dataUrl;
     };
-    place(lastPointer?.x ?? grab?.x ?? -9999, lastPointer?.y ?? grab?.y ?? -9999);
-    const follow = (event: PointerEvent) => place(event.clientX, event.clientY);
-    window.addEventListener('pointermove', follow, true);
-    return () => window.removeEventListener('pointermove', follow, true);
-  }, [grab]);
-  return createPortal(
-    <div ref={ref} className="fixed left-0 top-0 z-[999] pointer-events-none">
-      {children}
-    </div>,
-    document.body,
-  );
+    reader.readAsDataURL(file);
+  });
 }
 
-function DragChip({ children }: { children: ReactNode }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.92 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.12, ease: 'easeOut' }}
-      style={{ transformOrigin: 'center' }}
-    >
-      {children}
-    </motion.div>
+export const App: React.FC<AppProps> = ({
+  initialWorkspace,
+  requireRuntimeFn,
+  shell,
+}) => {
+  const [workspace, setWorkspace] = useState<RapidRawWorkspaceState>(
+    () => initialWorkspace ?? loadPersistedWorkspace(),
   );
-}
-
-function ImageDragOverlayNode({ activeItem }: { activeItem: { path: string; paths: string[] } }) {
-  const url = useProcessStore.getState().thumbnails[activeItem.path];
-  const count = activeItem.paths.length;
-
-  return (
-    <DragChip>
-      <div className="relative w-18 h-18">
-        {count > 1 && (
-          <div className="absolute inset-0 translate-x-1 -translate-y-1 rounded-lg bg-surface ring-1 ring-border-color/60 shadow-lg" />
-        )}
-        <div className="absolute inset-0 rounded-lg shadow-xl ring-2 ring-accent bg-surface overflow-hidden">
-          {url && <img src={url} className="w-full h-full object-cover" />}
-        </div>
-        {count > 1 && (
-          <div className="absolute -top-2 -right-2 min-w-5 h-5 px-1.5 flex items-center justify-center bg-accent text-button-text text-[11px] font-semibold rounded-full shadow-md">
-            {count}
-          </div>
-        )}
-      </div>
-    </DragChip>
-  );
-}
-
-function App() {
-  const [activeImageDragItem, setActiveImageDragItem] = useState<{ path: string; paths: string[] } | null>(null);
-  const [activeChipDrag, setActiveChipDrag] = useState<
-    (Pick<VideoDragData, 'label' | 'icon'> & { tile: boolean }) | null
-  >(null);
-  const [dragGrab, setDragGrab] = useState<Grab | null>(null);
-
-  const { appSettings, theme, osPlatform, handleSettingsChange } = useSettingsStore(
-    useShallow((state) => ({
-      appSettings: state.appSettings,
-      theme: state.theme,
-      osPlatform: state.osPlatform,
-      handleSettingsChange: state.handleSettingsChange,
-    })),
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [splitCompare, setSplitCompare] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [uploadedBuffers, setUploadedBuffers] = useState<Readonly<Record<string, PixelBuffer>>>(
+    {},
   );
 
-  const {
-    activeView,
-    isFullScreen,
-    isWindowFullScreen,
-    isInstantTransition,
-    isLayoutReady,
-    uiVisibility,
-    leftPanelWidth,
-    rightPanelWidth,
-    compactEditorPanelHeightOverride,
-    activePanel,
-    activeLayoutDragItem,
-    isSettingsOpen,
-    setUI,
-    setPanel,
-    setLayoutDragItem,
-    dropPanel,
-    dockFilmstripToBottom,
-  } = useUIStore(
-    useShallow((state) => ({
-      activeView: state.activeView,
-      isFullScreen: state.isFullScreen,
-      isWindowFullScreen: state.isWindowFullScreen,
-      isInstantTransition: state.isInstantTransition,
-      isLayoutReady: state.isLayoutReady,
-      uiVisibility: state.uiVisibility,
-      leftPanelWidth: state.leftPanelWidth,
-      rightPanelWidth: state.rightPanelWidth,
-      compactEditorPanelHeightOverride: state.compactEditorPanelHeightOverride,
-      activePanel: usableActivePanel(state),
-      activeLayoutDragItem: state.activeLayoutDragItem,
-      isSettingsOpen: state.isSettingsOpen,
-      setUI: state.setUI,
-      setPanel: state.setPanel,
-      setLayoutDragItem: state.setLayoutDragItem,
-      dropPanel: state.dropPanel,
-      dockFilmstripToBottom: state.dockFilmstripToBottom,
-    })),
-  );
+  const openPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
 
-  const { rootPaths, multiSelectedPaths } = useLibraryStore(
-    useShallow((state) => ({
-      rootPaths: state.rootPaths,
-      multiSelectedPaths: state.multiSelectedPaths,
-    })),
-  );
+  const strings = useMemo(() => getStrings(workspace.locale), [workspace.locale]);
 
-  const { selectedImage, activeMaskContainerId, activeAiPatchContainerId, wgpuPhase, setEditor } = useEditorStore(
-    useShallow((state) => ({
-      selectedImage: state.selectedImage,
-      activeMaskContainerId: state.activeMaskContainerId,
-      activeAiPatchContainerId: state.activeAiPatchContainerId,
-      wgpuPhase: state.wgpuPhase,
-      setEditor: state.setEditor,
-    })),
-  );
+  const showStatus = useCallback((msg: string) => {
+    setStatusBanner(msg);
+  }, []);
 
-  const { exportState, setExportState } = useProcessStore(
-    useShallow((state) => ({
-      exportState: state.exportState,
-      setExportState: state.setExportState,
-    })),
-  );
-
-  const defaultThumbnailSize = osPlatform === 'android' ? ThumbnailSize.Small : ThumbnailSize.Medium;
-  const defaultLibraryViewMode = osPlatform === 'android' ? LibraryViewMode.Recursive : LibraryViewMode.Flat;
-
-  const selectedImagePathRef = useRef<string | null>(null);
   useEffect(() => {
-    selectedImagePathRef.current = selectedImage?.path ?? null;
-  }, [selectedImage?.path]);
+    if (!statusBanner) return;
+    const timer = setTimeout(() => setStatusBanner(null), 3600);
+    return () => clearTimeout(timer);
+  }, [statusBanner]);
 
-  const prevAdjustmentsRef = useRef<any>(null);
+  // Persist workspace to localStorage whenever state updates
+  useEffect(() => {
+    savePersistedWorkspace(workspace);
+  }, [workspace]);
 
-  const [viewportSize, setViewportSize] = useState<ImageDimensions>(() => {
-    if (typeof window === 'undefined') {
-      return { width: 0, height: 0 };
-    }
+  // Apply surface theme attribute
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
-    return {
-      width: Math.round(window.visualViewport?.width ?? window.innerWidth),
-      height: Math.round(window.visualViewport?.height ?? window.innerHeight),
-    };
-  });
+  // Passive Nimi lifecycle — retains ALL local photos, adjustments, virtual copies & presets on disconnect
+  useEffect(() => {
+    return attachPassiveNimiLifecycle({ shell });
+  }, [shell]);
 
-  const isBackendReadyRef = useRef(true);
-  const previewJobIdRef = useRef<number>(0);
-  const latestRenderedJobIdRef = useRef<number>(0);
-  const currentResRef = useRef<number>(1280);
-  const cachedEditStateRef = useRef<any | null>(null);
+  // Cross-app `io.github.nimiplatform.rapidraw.presets.v1` integration provider
+  useEffect(() => {
+    return attachRapidRawPresetsIntegrationProvider({
+      shell,
+      store: {
+        listPresets: () => workspaceRef.current.presets,
+        createPreset: (preset) => {
+          const nextPresets = [...workspaceRef.current.presets, preset];
+          setWorkspace((prev) => ({
+            ...prev,
+            presets: [...prev.presets, preset],
+          }));
+          return nextPresets;
+        },
+      },
+    });
+  }, [shell]);
 
-  const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(defaultLibraryViewMode);
-  const [isResizing, setIsResizing] = useState(false);
-  const [thumbnailSize, setThumbnailSize] = useState(defaultThumbnailSize);
-  const [thumbnailAspectRatio, setThumbnailAspectRatio] = useState(ThumbnailAspectRatio.Contain);
-
-  const transformWrapperRef = useRef<any>(null);
-  const wgpuBackgroundRef = useRef<HTMLDivElement>(null);
-  const preloadedDataRef = useRef<{
-    trees?: Promise<any>;
-    images?: Promise<ImageFile[]>;
-    rootPaths?: string[];
-    currentPath?: string;
-  }>({});
-
-  useAppInitialization({
-    preloadedDataRef,
-    thumbnailSize,
-    setThumbnailSize,
-    thumbnailAspectRatio,
-    setThumbnailAspectRatio,
-    libraryViewMode,
-    setLibraryViewMode,
-  });
-
-  const isAndroid = osPlatform === 'android';
-  const COMPACT_EDITOR_MAX_WIDTH = 900;
-  const ANDROID_COMPACT_MAX_WIDTH = 600;
-  const ANDROID_FULL_MIN_WIDTH = 1000;
-
-  const isPortraitViewport = viewportSize.width > 0 && viewportSize.height > viewportSize.width;
-
-  type LayoutMode = 'compact' | 'wide' | 'full';
-  const layoutMode: LayoutMode = isAndroid
-    ? viewportSize.width >= ANDROID_FULL_MIN_WIDTH
-      ? 'full'
-      : isPortraitViewport && viewportSize.width < ANDROID_COMPACT_MAX_WIDTH
-        ? 'compact'
-        : 'wide'
-    : isPortraitViewport && viewportSize.width > 0 && viewportSize.width <= COMPACT_EDITOR_MAX_WIDTH
-      ? 'compact'
-      : 'full';
-
-  const useCompactPanels = layoutMode === 'compact';
-  const useWidePanels = layoutMode === 'wide';
-  const portraitLayout = useUIStore(isPortraitLayout);
-  const videoKind = useVideoKind();
-  const compactEditorPanelMinHeight = 220;
-  const compactEditorPanelMaxHeight =
-    viewportSize.height > 0
-      ? Math.max(compactEditorPanelMinHeight, Math.min(Math.round(viewportSize.height * 0.85), 850))
-      : 520;
-
-  const getDynamicCompactPanelHeight = () => {
-    const { originalSize, adjustments } = useEditorStore.getState();
-    const halfScreenHeight = viewportSize.height > 0 ? Math.round(viewportSize.height * 0.5) : 340;
-
-    if (
-      activeView !== 'editor' ||
-      !selectedImage ||
-      originalSize.width === 0 ||
-      originalSize.height === 0 ||
-      viewportSize.width === 0
-    ) {
-      return halfScreenHeight;
-    }
-    let effectiveRatio = originalSize.width / originalSize.height;
-    const orientationSteps = adjustments?.orientationSteps || 0;
-    if (orientationSteps % 2 !== 0) {
-      effectiveRatio = originalSize.height / originalSize.width;
-    }
-    if (adjustments?.aspectRatio && adjustments.aspectRatio > 0) {
-      effectiveRatio = adjustments.aspectRatio;
-    }
-    const desiredImageHeight = viewportSize.width / effectiveRatio;
-    const topUiEstimation = !appSettings?.decorations && !isWindowFullScreen ? 110 : 60;
-    const totalDesiredTopHeight = desiredImageHeight + topUiEstimation;
-    const calculatedBottomHeight = Math.round(viewportSize.height - totalDesiredTopHeight);
-    return Math.max(halfScreenHeight, calculatedBottomHeight);
-  };
-
-  const compactEditorPanelDefaultHeight = getDynamicCompactPanelHeight();
-  const compactEditorPanelHeight = Math.max(
-    compactEditorPanelMinHeight,
-    Math.min(compactEditorPanelHeightOverride ?? compactEditorPanelDefaultHeight, compactEditorPanelMaxHeight),
+  const activePhoto: PhotoItem = useMemo(
+    () =>
+      workspace.photos.find((p) => p.id === workspace.activePhotoId) ??
+      workspace.photos[0]!,
+    [workspace.photos, workspace.activePhotoId],
   );
-  const compactEditorPanelCollapsedHeight = 96;
-  const timelineMaxHeight = Math.round(viewportSize.height * MAX_TIMELINE_SHARE);
 
-  const { handleCopyAdjustments, handlePasteAdjustments, handleResetAdjustments, handleZoomChange } =
-    useEditorActions();
+  const sourceBuffer: PixelBuffer = useMemo(() => {
+    if (activePhoto.sourceKind === 'uploaded') {
+      const existing = uploadedBuffers[activePhoto.id];
+      if (existing) return existing;
+      return renderSyntheticSample('synthetic-alpine', PREVIEW_WIDTH, PREVIEW_HEIGHT);
+    }
+    return renderSyntheticSample(activePhoto.sourceKind, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+  }, [activePhoto.id, activePhoto.sourceKind, uploadedBuffers]);
 
-  const navigationRefs = useMemo(
-    () => ({
-      transformWrapperRef,
-      preloadedDataRef,
-      cachedEditStateRef,
-      selectedImagePathRef,
-      isBackendReadyRef,
-      latestRenderedJobIdRef,
-      previewJobIdRef,
-      currentResRef,
-      prevAdjustmentsRef,
-    }),
+  // Re-hydrate uploaded dataUrl into PixelBuffer if reloaded from localStorage
+  useEffect(() => {
+    if (
+      activePhoto.sourceKind !== 'uploaded' ||
+      !activePhoto.uploadedDataUrl ||
+      uploadedBuffers[activePhoto.id]
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      const scale = Math.min(1, MAX_UPLOAD_EDGE / Math.max(img.naturalWidth, img.naturalHeight, 1));
+      const width = Math.max(16, Math.round(img.naturalWidth * scale));
+      const height = Math.max(16, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, width, height);
+      const imageData = ctx.getImageData(0, 0, width, height);
+      setUploadedBuffers((prev) => ({
+        ...prev,
+        [activePhoto.id]: {
+          width,
+          height,
+          data: new Uint8ClampedArray(imageData.data),
+        },
+      }));
+    };
+    img.src = activePhoto.uploadedDataUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [activePhoto.id, activePhoto.sourceKind, activePhoto.uploadedDataUrl, uploadedBuffers]);
+
+  // Real-time non-destructive pixel pipeline & 64-bin RGB histogram
+  const developedBuffer = useMemo(
+    () => developImageData(sourceBuffer, activePhoto.adjustments),
+    [sourceBuffer, activePhoto.adjustments],
+  );
+
+  const histogram = useMemo(
+    () => computeHistogram(developedBuffer.data),
+    [developedBuffer],
+  );
+
+  const activePresetName = useMemo(
+    () =>
+      activePhoto.activePresetId
+        ? (workspace.presets.find((p) => p.id === activePhoto.activePresetId)?.name ?? null)
+        : null,
+    [activePhoto.activePresetId, workspace.presets],
+  );
+
+  const updateActivePhoto = useCallback(
+    (updater: (photo: PhotoItem) => PhotoItem) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        photos: prev.photos.map((p) =>
+          p.id === prev.activePhotoId ? updater(p) : p,
+        ),
+      }));
+    },
     [],
   );
 
-  const {
-    handleGoHome,
-    handleBackToLibrary,
-    handleOpenCommunity,
-    handleImageSelect,
-    handleSelectSubfolder,
-    handleSelectAlbum,
-    handleOpenFolder,
-    handleOpenContainingFolder,
-    handleNavBack,
-    handleNavForward,
-    handleContinueSession,
-  } = useAppNavigation({
-    refs: navigationRefs,
-  });
-
-  const {
-    externalEditSession,
-    isFinishing: isExternalEditFinishing,
-    finishExternalEdit,
-  } = useExternalEditSession(handleImageSelect, handleOpenContainingFolder, handleSelectAlbum);
-
-  const {
-    handleRate,
-    handleClearSelection,
-    handleLibraryImageSingleClick,
-    handleImageClick,
-    refreshAllFolderTrees,
-    handleTogglePinFolder,
-    handleCreateAlbumItem,
-    handleRenameAlbumItem,
-  } = useLibraryActions(handleImageSelect);
-
-  useEffect(() => {
-    const { setImageSelectHandler } = useUIStore.getState();
-    setImageSelectHandler(handleImageSelect);
-    return () => setImageSelectHandler(null);
-  }, [handleImageSelect]);
-
-  const { displayList: sortedImageList, badges: groupBadgeInfo, total: unfilteredCount } = useSortedLibrary();
-  useImagePreloader(sortedImageList);
-
-  const handleLibraryRefresh = useCallback(async () => {
-    const { currentFolderPath, activeAlbumId, albumTree } = useLibraryStore.getState();
-    if (currentFolderPath) {
-      if (currentFolderPath.startsWith('Album: ')) {
-        if (activeAlbumId) {
-          const album = findAlbum(albumTree, activeAlbumId);
-          const shownName = currentFolderPath.slice('Album: '.length);
-          if (album)
-            await handleSelectAlbum(album.id, album.kind === 'quick' ? shownName : album.name, album.images, true);
-          else if (isImmichAlbumId(activeAlbumId) || isLibraryViewId(activeAlbumId))
-            await handleSelectAlbum(activeAlbumId, shownName, [], true);
-          else if (isPathsViewId(activeAlbumId))
-            await handleSelectAlbum(
-              activeAlbumId,
-              shownName,
-              useLibraryStore.getState().imageList.map((image) => image.path),
-              true,
-            );
-        }
-      } else {
-        await handleSelectSubfolder(currentFolderPath, false, undefined, false, true);
-      }
-    }
-  }, [handleSelectSubfolder, handleSelectAlbum]);
-
-  useEffect(() => {
-    const { setLibraryRefreshHandler } = useUIStore.getState();
-    setLibraryRefreshHandler(handleLibraryRefresh);
-    return () => setLibraryRefreshHandler(null);
-  }, [handleLibraryRefresh]);
-
-  const {
-    executeDelete,
-    handleDeleteSelected,
-    handleDeleteRejected,
-    handleCreateFolder,
-    handleRenameFolder,
-    handleSaveRename,
-    handleRenameFiles,
-    handleStartImport,
-    handleImportClick,
-    handlePasteFiles,
-  } = useFileOperations(
-    handleLibraryRefresh,
-    refreshAllFolderTrees,
-    handleImageSelect,
-    handleBackToLibrary,
-    sortedImageList,
+  const handleLiveAdjustmentsChange = useCallback(
+    (nextRaw: DevelopAdjustments) => {
+      const next = clampAdjustments(nextRaw);
+      updateActivePhoto((photo) => {
+        const updatedCopies = photo.activeCopyId
+          ? photo.virtualCopies.map((c) =>
+              c.id === photo.activeCopyId ? { ...c, adjustments: next } : c,
+            )
+          : photo.virtualCopies;
+        return {
+          ...photo,
+          adjustments: next,
+          activePresetId: null,
+          virtualCopies: updatedCopies,
+        };
+      });
+    },
+    [updateActivePhoto],
   );
 
-  const { handleMergeSettingsChange, handleSaveCollage, handleSaveMerge, handleStartMerge } =
-    useProductivityActions(handleLibraryRefresh);
+  const handleCommitAdjustments = useCallback(
+    (label: string, nextRaw: DevelopAdjustments) => {
+      const next = clampAdjustments(nextRaw);
+      updateActivePhoto((photo) => ({
+        ...photo,
+        adjustments: next,
+        history: [
+          ...photo.history.slice(-23),
+          {
+            id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            timestamp: new Date().toISOString(),
+            label,
+            adjustments: next,
+          },
+        ],
+      }));
+    },
+    [updateActivePhoto],
+  );
 
-  const {
-    handleEditorContextMenu,
-    handleThumbnailContextMenu,
-    handleFolderTreeContextMenu,
-    handleAlbumTreeContextMenu,
-    handleMainLibraryContextMenu,
-    handleFolderDrop,
-  } = useAppContextMenus({
-    handleImageSelect,
-    handleBackToLibrary,
-    handleLibraryRefresh,
-    handleRenameFiles,
-    handleImportClick,
-    refreshAllFolderTrees,
-    refreshImageList: handleLibraryRefresh,
-    executeDelete,
-    handleDeleteRejected,
-    handleTogglePinFolder,
-  });
+  const handleResetAdjustments = useCallback(() => {
+    const reset = clampAdjustments(DEFAULT_ADJUSTMENTS);
+    updateActivePhoto((photo) => ({
+      ...photo,
+      adjustments: reset,
+      activePresetId: null,
+      virtualCopies: photo.activeCopyId
+        ? photo.virtualCopies.map((c) =>
+            c.id === photo.activeCopyId ? { ...c, adjustments: reset } : c,
+          )
+        : photo.virtualCopies,
+      history: [
+        ...photo.history.slice(-23),
+        {
+          id: `hist-reset-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          label: 'Reset All Adjustments',
+          adjustments: reset,
+        },
+      ],
+    }));
+  }, [updateActivePhoto]);
 
-  useImmichEvents(handleLibraryRefresh);
+  const handleApplyPreset = useCallback(
+    (preset: DevelopPreset) => {
+      const clamped = clampAdjustments(preset.adjustments);
+      updateActivePhoto((photo) => ({
+        ...photo,
+        adjustments: clamped,
+        activePresetId: preset.id,
+        virtualCopies: photo.activeCopyId
+          ? photo.virtualCopies.map((c) =>
+              c.id === photo.activeCopyId ? { ...c, adjustments: clamped } : c,
+            )
+          : photo.virtualCopies,
+        history: [
+          ...photo.history.slice(-23),
+          {
+            id: `hist-preset-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            label: `Preset: ${preset.name}`,
+            adjustments: clamped,
+          },
+        ],
+      }));
+    },
+    [updateActivePhoto],
+  );
 
-  useTauriListeners({
-    refreshAllFolderTrees,
-    handleSelectSubfolder,
-    refreshImageList: handleLibraryRefresh,
-    prevAdjustmentsRef,
-  });
+  const handleSaveCurrentAsPreset = useCallback(
+    (name: string) => {
+      const created: DevelopPreset = {
+        id: `preset-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: name.trim().slice(0, 64),
+        category: 'Custom',
+        description: `Custom darkroom look saved from ${activePhoto.title}.`,
+        builtIn: false,
+        adjustments: clampAdjustments(activePhoto.adjustments),
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        presets: [...prev.presets, created],
+        photos: prev.photos.map((p) =>
+          p.id === prev.activePhotoId ? { ...p, activePresetId: created.id } : p,
+        ),
+      }));
+      showStatus(`Saved preset "${created.name}"`);
+    },
+    [activePhoto.adjustments, activePhoto.title, showStatus],
+  );
 
-  useAndroidBackHandler();
-  useUserActivity();
+  const handleDeletePreset = useCallback((presetId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      presets: prev.presets.filter((p) => p.builtIn || p.id !== presetId),
+      photos: prev.photos.map((p) =>
+        p.activePresetId === presetId ? { ...p, activePresetId: null } : p,
+      ),
+    }));
+  }, []);
 
-  useKeyboardShortcuts({
-    sortedImageList,
-    handleBackToLibrary,
-    handleDeleteSelected,
-    handleDeleteRejected,
-    handleGoHome,
-    handleImageSelect,
-    handlePasteFiles,
-    handleZoomChange,
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const updateViewportSize = () => {
-      const nextViewportSize = {
-        width: Math.round(window.visualViewport?.width ?? window.innerWidth),
-        height: Math.round(window.visualViewport?.height ?? window.innerHeight),
+  const handleApplyAiLookAndSavePreset = useCallback(
+    (look: AiDarkroomLook) => {
+      const clamped = clampAdjustments(look.adjustments);
+      const created: DevelopPreset = {
+        id: `preset-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: look.presetName,
+        category: 'AI Look',
+        description: look.description,
+        builtIn: false,
+        adjustments: clamped,
+        ...(look.notes.length > 0 ? { notes: look.notes } : {}),
+        createdAt: new Date().toISOString(),
       };
 
-      setViewportSize((prev) =>
-        prev.width === nextViewportSize.width && prev.height === nextViewportSize.height ? prev : nextViewportSize,
-      );
-    };
+      setWorkspace((prev) => ({
+        ...prev,
+        presets: [...prev.presets, created],
+        photos: prev.photos.map((p) =>
+          p.id === prev.activePhotoId
+            ? {
+                ...p,
+                adjustments: clamped,
+                activePresetId: created.id,
+                virtualCopies: p.activeCopyId
+                  ? p.virtualCopies.map((c) =>
+                      c.id === p.activeCopyId ? { ...c, adjustments: clamped } : c,
+                    )
+                  : p.virtualCopies,
+                history: [
+                  ...p.history.slice(-23),
+                  {
+                    id: `hist-ai-${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    label: `AI Look: ${created.name}`,
+                    adjustments: clamped,
+                  },
+                ],
+              }
+            : p,
+        ),
+      }));
+      showStatus(`Applied & saved "${created.name}"`);
+    },
+    [showStatus],
+  );
 
-    updateViewportSize();
+  const handleExportPresetXmp = useCallback(
+    (preset: DevelopPreset) => {
+      const xmp = exportPresetToXmp(preset);
+      const blob = new Blob([xmp], { type: 'application/rdf+xml;charset=utf-8' });
+      triggerBlobDownload(`${slugify(preset.name)}.xmp`, blob);
+      showStatus(`Exported ${slugify(preset.name)}.xmp`);
+    },
+    [showStatus],
+  );
 
-    window.addEventListener('resize', updateViewportSize);
-    window.addEventListener('orientationchange', updateViewportSize);
-    window.visualViewport?.addEventListener('resize', updateViewportSize);
+  const handleExportAllPresetsJson = useCallback(() => {
+    const json = exportPresetsToJson(workspace.presets);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    triggerBlobDownload('rapidraw-presets.json', blob);
+    showStatus(`Exported ${workspace.presets.length} presets as JSON`);
+  }, [workspace.presets, showStatus]);
 
-    return () => {
-      window.removeEventListener('resize', updateViewportSize);
-      window.removeEventListener('orientationchange', updateViewportSize);
-      window.visualViewport?.removeEventListener('resize', updateViewportSize);
-    };
-  }, []);
+  const handleImportPresetFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const isXmp =
+          file.name.toLowerCase().endsWith('.xmp') || text.trimStart().startsWith('<');
+        const imported: readonly DevelopPreset[] = isXmp
+          ? [parsePresetFromXmp(text, file.name.replace(/\.xmp$/iu, ''))]
+          : parsePresetsFromJson(text);
 
-  useEffect(() => {
-    const handleGlobalContextMenu = (event: MouseEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener('contextmenu', handleGlobalContextMenu);
-    return () => window.removeEventListener('contextmenu', handleGlobalContextMenu);
-  }, []);
+        setWorkspace((prev) => ({
+          ...prev,
+          presets: [...prev.presets, ...imported],
+        }));
+        showStatus(`Imported ${imported.length} preset${imported.length > 1 ? 's' : ''}`);
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Failed to import preset file.');
+      }
+    },
+    [showStatus],
+  );
 
-  const isLightTheme = [Theme.Light, Theme.Snow, Theme.Arctic].includes(useResolvedTheme(theme));
-
-  useEffect(() => {
-    if (
-      (activePanel !== Panel.Masks || !activeMaskContainerId) &&
-      (activePanel !== Panel.Ai || !activeAiPatchContainerId)
-    ) {
-      setEditor({ isMaskControlHovered: false });
-    }
-  }, [activePanel, activeMaskContainerId, activeAiPatchContainerId, setEditor]);
-
-  useEffect(() => {
-    setEditor({
-      ...canvasToolState(),
-      isStraightenActive: false,
-      isGuidedPerspectiveActive: false,
-      activeMaskId: null,
-      activeAiSubMaskId: null,
+  const handleCreateVirtualCopy = useCallback(() => {
+    updateActivePhoto((photo) => {
+      const copyNum = photo.virtualCopies.length + 1;
+      const copy = {
+        id: `vcopy-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: `Virtual Copy ${copyNum}`,
+        createdAt: new Date().toISOString(),
+        adjustments: clampAdjustments(photo.adjustments),
+      };
+      return {
+        ...photo,
+        virtualCopies: [...photo.virtualCopies, copy],
+        activeCopyId: copy.id,
+      };
     });
-  }, [activePanel, activeView, setEditor]);
+    showStatus('Created Virtual Copy');
+  }, [updateActivePhoto, showStatus]);
 
-  useEffect(() => {
-    const unlisten = listen('ai-connector-status-update', (event: any) => {
-      setEditor({ isAIConnectorConnected: event.payload.connected });
-    });
-    invoke(Invokes.CheckAIConnectorStatus);
-    const interval = setInterval(() => invoke(Invokes.CheckAIConnectorStatus), 10000);
-    return () => {
-      clearInterval(interval);
-      unlisten.then((f) => f());
-    };
-  }, [setEditor]);
-
-  const createResizeHandler = (stateKey: string, startSize: number) => (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setIsResizing(true);
-
-    const pointerId = e.pointerId;
-    const target = e.currentTarget;
-    const startX = e.clientX;
-    const startY = e.clientY;
-
-    const previousTouchAction = document.documentElement.style.touchAction;
-    const previousUserSelect = document.documentElement.style.userSelect;
-
-    target.setPointerCapture?.(pointerId);
-    document.documentElement.style.touchAction = 'none';
-    document.documentElement.style.userSelect = 'none';
-
-    const doDrag = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== pointerId) return;
-      moveEvent.preventDefault();
-
-      if (stateKey === 'left') {
-        let w = startSize + (moveEvent.clientX - startX);
-        if (w < 200) {
-          setUI((state) => ({ uiVisibility: { ...state.uiVisibility, leftPanel: false } }));
-        } else {
-          w = Math.min(w, MAX_PANEL_WIDTH);
-          setUI((state) => ({
-            leftPanelWidth: Math.round(w),
-            uiVisibility: { ...state.uiVisibility, leftPanel: true },
-          }));
+  const handleSelectVirtualCopy = useCallback(
+    (copyId: string | null) => {
+      updateActivePhoto((photo) => {
+        if (copyId === null) {
+          const masterAdj = photo.history[0]?.adjustments ?? DEFAULT_ADJUSTMENTS;
+          return {
+            ...photo,
+            activeCopyId: null,
+            adjustments: clampAdjustments(masterAdj),
+            activePresetId: null,
+          };
         }
-      } else if (stateKey === 'right') {
-        let w = startSize - (moveEvent.clientX - startX);
-        if (w < 200) {
-          setUI((state) => ({ uiVisibility: { ...state.uiVisibility, rightPanel: false } }));
-        } else {
-          w = Math.min(w, MAX_PANEL_WIDTH);
-          setUI((state) => ({
-            rightPanelWidth: Math.round(w),
-            uiVisibility: { ...state.uiVisibility, rightPanel: true },
-          }));
-        }
-      } else if (stateKey === 'bottom') {
-        const newHeight = startSize - (moveEvent.clientY - startY);
-        if (newHeight < 100) {
-          setUI((state) => ({
-            uiVisibility: { ...state.uiVisibility, filmstrip: false },
-          }));
-        } else {
-          setUI((state) => ({
-            bottomPanelHeight: Math.round(Math.min(newHeight, 400)),
-            uiVisibility: { ...state.uiVisibility, filmstrip: true },
-          }));
-        }
-      } else if (stateKey === 'timeline') {
-        const newHeight = startSize - (moveEvent.clientY - startY);
-        setUI(
-          newHeight < 100
-            ? { timelineCollapsed: true }
-            : { timelineHeight: Math.round(Math.min(newHeight, timelineMaxHeight)), timelineCollapsed: false },
+        const copy = photo.virtualCopies.find((c) => c.id === copyId);
+        if (!copy) return photo;
+        return {
+          ...photo,
+          activeCopyId: copy.id,
+          adjustments: clampAdjustments(copy.adjustments),
+          activePresetId: null,
+        };
+      });
+    },
+    [updateActivePhoto],
+  );
+
+  const handleDeleteVirtualCopy = useCallback(
+    (copyId: string) => {
+      updateActivePhoto((photo) => ({
+        ...photo,
+        virtualCopies: photo.virtualCopies.filter((c) => c.id !== copyId),
+        activeCopyId: photo.activeCopyId === copyId ? null : photo.activeCopyId,
+      }));
+    },
+    [updateActivePhoto],
+  );
+
+  const handleRestoreHistory = useCallback(
+    (adj: DevelopAdjustments, label: string) => {
+      const clamped = clampAdjustments(adj);
+      updateActivePhoto((photo) => ({
+        ...photo,
+        adjustments: clamped,
+        activePresetId: null,
+      }));
+      showStatus(`Restored "${label}"`);
+    },
+    [updateActivePhoto, showStatus],
+  );
+
+  const handleImportPhotoFile = useCallback(
+    async (file: File) => {
+      try {
+        const { buffer, dataUrl } = await decodeImageFileToBuffer(file);
+        const photoId = `photo-upload-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const cleanTitle = file.name.replace(/\.[^.]+$/u, '').slice(0, 40) || 'Local Photo';
+        const baseAdj = clampAdjustments(DEFAULT_ADJUSTMENTS);
+
+        const newPhoto: PhotoItem = {
+          id: photoId,
+          title: cleanTitle,
+          subtitle: 'Local Import',
+          filename: file.name,
+          sourceKind: 'uploaded',
+          uploadedDataUrl: dataUrl,
+          width: buffer.width,
+          height: buffer.height,
+          exif: {
+            camera: 'Local Browser Import',
+            lens: file.type.replace('image/', '').toUpperCase() || 'RGB Image',
+            focalLength: '—',
+            aperture: '—',
+            shutterSpeed: '—',
+            iso: 100,
+            bitDepth: '8-bit sRGB',
+            colorSpace: 'sRGB',
+            capturedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+            location: 'Local Device',
+          },
+          adjustments: baseAdj,
+          activePresetId: null,
+          history: [
+            {
+              id: `hist-init-${photoId}`,
+              timestamp: new Date().toISOString(),
+              label: 'Local Import',
+              adjustments: baseAdj,
+            },
+          ],
+          virtualCopies: [],
+          activeCopyId: null,
+          rating: 0,
+          flagged: false,
+        };
+
+        setUploadedBuffers((prev) => ({ ...prev, [photoId]: buffer }));
+        setWorkspace((prev) => ({
+          ...prev,
+          photos: [...prev.photos, newPhoto],
+          activePhotoId: photoId,
+        }));
+        showStatus(`Loaded "${file.name}" (${buffer.width}×${buffer.height})`);
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Unable to open image file.');
+      }
+    },
+    [showStatus],
+  );
+
+  const handleExportDevelopedImage = useCallback(
+    (format: 'png' | 'jpeg') => {
+      setExportMenuOpen(false);
+      const canvas = document.createElement('canvas');
+      canvas.width = developedBuffer.width;
+      canvas.height = developedBuffer.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const imgData = ctx.createImageData(developedBuffer.width, developedBuffer.height);
+      imgData.data.set(developedBuffer.data);
+      ctx.putImageData(imgData, 0, 0);
+
+      const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+      const quality = format === 'jpeg' ? 0.92 : undefined;
+      const ext = format === 'png' ? 'png' : 'jpg';
+      const filename = `${slugify(activePhoto.title)}-developed.${ext}`;
+
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob(
+          (blob) => {
+            if (blob) {
+              triggerBlobDownload(filename, blob);
+              showStatus(`Exported ${filename}`);
+            }
+          },
+          mime,
+          quality,
         );
-      } else if (stateKey === 'compact') {
-        setUI({
-          compactEditorPanelHeightOverride: Math.round(
-            Math.max(
-              compactEditorPanelMinHeight,
-              Math.min(startSize - (moveEvent.clientY - startY), compactEditorPanelMaxHeight),
-            ),
-          ),
-        });
-      }
-    };
-
-    const stopDrag = (upEvent: PointerEvent) => {
-      if (upEvent.pointerId !== pointerId) return;
-      if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
-
-      document.documentElement.style.cursor = '';
-      document.documentElement.style.touchAction = previousTouchAction;
-      document.documentElement.style.userSelect = previousUserSelect;
-
-      window.removeEventListener('pointermove', doDrag);
-      window.removeEventListener('pointerup', stopDrag);
-      window.removeEventListener('pointercancel', stopDrag);
-      setIsResizing(false);
-    };
-
-    document.documentElement.style.cursor = ['bottom', 'timeline', 'compact'].includes(stateKey)
-      ? 'row-resize'
-      : 'col-resize';
-
-    window.addEventListener('pointermove', doDrag, { passive: false });
-    window.addEventListener('pointerup', stopDrag);
-    window.addEventListener('pointercancel', stopDrag);
-  };
-
-  const createResizeResetHandler = (stateKey: string) => () => {
-    if (stateKey === 'left') {
-      setUI((state) => ({
-        leftPanelWidth: DEFAULT_PANEL_WIDTH,
-        uiVisibility: { ...state.uiVisibility, leftPanel: true },
-      }));
-    } else if (stateKey === 'right') {
-      setUI((state) => ({
-        rightPanelWidth: DEFAULT_PANEL_WIDTH,
-        uiVisibility: { ...state.uiVisibility, rightPanel: true },
-      }));
-    } else if (stateKey === 'bottom') {
-      setUI((state) => ({
-        bottomPanelHeight: DEFAULT_BOTTOM_PANEL_HEIGHT,
-        uiVisibility: { ...state.uiVisibility, filmstrip: true },
-      }));
-    } else if (stateKey === 'timeline') {
-      setUI({ timelineHeight: defaultTimelineHeight(), timelineCollapsed: false });
-    } else if (stateKey === 'compact') {
-      setUI({ compactEditorPanelHeightOverride: null });
-    }
-  };
-
-  useEffect(() => {
-    const appWindow = getCurrentWindow();
-    const checkFullscreen = async () => {
-      setUI({ isWindowFullScreen: await appWindow.isFullscreen() });
-    };
-    checkFullscreen();
-    const unlistenPromise = appWindow.onResized(checkFullscreen);
-    return () => {
-      unlistenPromise.then((unlisten: any) => unlisten());
-    };
-  }, [setUI]);
-
-  useEffect(() => {
-    const unguard = guardWindowClose(projectCloseGuard);
-    const unlisten = watchWindowClose();
-    return () => {
-      unguard();
-      void unlisten.then((stop) => stop());
-    };
-  }, []);
-
-  const handlePanelSelect = useCallback(
-    (panelId: Panel) => {
-      setPanel(panelId);
-    },
-    [setPanel],
-  );
-
-  const handleToggleFolder = useCallback((path: string) => {
-    const expandedFolders = new Set(useLibraryStore.getState().expandedFolders);
-    const isExpanding = !expandedFolders.delete(path);
-    if (isExpanding) expandedFolders.add(path);
-    useLibraryStore.getState().setLibrary({ expandedFolders });
-    if (isExpanding) loadFolderChildren(path).catch((err) => toast.error(`Failed to load folder: ${err}`));
-  }, []);
-
-  const handleTreeSelectAlbum = useCallback(
-    (id: string, name: string, images: string[], skipHistory?: boolean) =>
-      handleSelectAlbum(id, name, images, false, skipHistory),
-    [handleSelectAlbum],
-  );
-
-  const handleTreeFolderSelect = useCallback(
-    (path: string, skipHistory?: boolean) => handleSelectSubfolder(path, false, undefined, true, false, skipHistory),
-    [handleSelectSubfolder],
-  );
-
-  const handleNavigateToFolder = useCallback(
-    (path: string) => handleSelectSubfolder(path, false, undefined, true),
-    [handleSelectSubfolder],
-  );
-
-  useEffect(() => setFolderOpener(handleOpenContainingFolder), [handleOpenContainingFolder]);
-
-  useLibraryNavigator({
-    handleSelectAlbum: handleTreeSelectAlbum,
-    handleSelectSubfolder: handleNavigateToFolder,
-    refreshAllFolderTrees,
-  });
-
-  const renderAppPanel = useCallback(
-    (panelId: Panel) => {
-      switch (panelId) {
-        case Panel.FolderTree:
-          return (
-            <FolderTree
-              isResizing={isResizing}
-              onContextMenu={handleFolderTreeContextMenu}
-              onAlbumContextMenu={handleAlbumTreeContextMenu}
-              onSelectAlbum={handleTreeSelectAlbum}
-              onFolderSelect={handleTreeFolderSelect}
-              onToggleFolder={handleToggleFolder}
-              onOpenFolder={handleOpenFolder}
-              onNavBack={handleNavBack}
-              onNavForward={handleNavForward}
-              style={FOLDER_TREE_STYLE}
-              isInstantTransition={isInstantTransition}
-            />
-          );
-        case Panel.Export:
-          return (
-            <ExportPanel
-              exportState={exportState}
-              multiSelectedPaths={multiSelectedPaths}
-              selectedImage={selectedImage}
-              setExportState={setExportState}
-              appSettings={appSettings}
-              onSettingsChange={handleSettingsChange}
-              rootPaths={rootPaths}
-              isVisible={true}
-              onClose={() => setUI({ isLibraryExportPanelVisible: false })}
-            />
-          );
-        case Panel.Adjustments:
-          return (
-            <LookPanelFrame>
-              <AdjustmentSliderResetProvider>
-                <LookSliderKeyframes>
-                  <Controls />
-                </LookSliderKeyframes>
-              </AdjustmentSliderResetProvider>
-            </LookPanelFrame>
-          );
-        case Panel.Metadata:
-          return <MetadataPanel />;
-        case Panel.Crop:
-          return (
-            <LookPanelFrame needs="clip">
-              <AdjustmentSliderResetProvider>
-                <CropPanel />
-              </AdjustmentSliderResetProvider>
-            </LookPanelFrame>
-          );
-        case Panel.Masks:
-          return (
-            <LookPanelFrame>
-              <MasksPanel />
-            </LookPanelFrame>
-          );
-        case Panel.Ai:
-          return (
-            <LookPanelFrame needs="media">
-              <AIPanel />
-            </LookPanelFrame>
-          );
-        case Panel.Presets:
-          return (
-            <LookPanelFrame browsable>
-              <PresetsPanel onNavigateToCommunity={handleOpenCommunity} />
-            </LookPanelFrame>
-          );
-        case Panel.History:
-          return <HistoryPanel />;
-        case Panel.Tethering:
-          return <TetheringPanel onLibraryRefresh={handleLibraryRefresh} onImageSelect={handleImageSelect} />;
-        case Panel.MediaPool:
-          return <ProjectPanel />;
-        case Panel.Inspector:
-          return <InspectorPanel />;
-        case Panel.Effects:
-          return <EffectsPanel />;
-        case Panel.Captions:
-          return <CaptionsPanel />;
-        case Panel.Mixer:
-          return <MixerPanel />;
-        case Panel.Filmstrip:
-          return (
-            <DockedFilmstrip
-              imageList={sortedImageList}
-              groupBadgeInfo={groupBadgeInfo}
-              onClearSelection={handleClearSelection}
-              onContextMenu={handleThumbnailContextMenu}
-              onEmptyAreaContextMenu={handleMainLibraryContextMenu}
-              onImageSelect={handleImageClick}
-              onRequestThumbnails={requestThumbnails}
-              thumbnailAspectRatio={thumbnailAspectRatio}
-            />
-          );
-        default:
-          return null;
       }
     },
-    [
-      isResizing,
-      handleFolderTreeContextMenu,
-      handleAlbumTreeContextMenu,
-      handleTreeSelectAlbum,
-      handleTreeFolderSelect,
-      handleToggleFolder,
-      handleOpenFolder,
-      handleNavBack,
-      handleNavForward,
-      setUI,
-      isInstantTransition,
-      exportState,
-      multiSelectedPaths,
-      selectedImage,
-      setExportState,
-      appSettings,
-      handleSettingsChange,
-      rootPaths,
-      sortedImageList,
-      handleClearSelection,
-      handleThumbnailContextMenu,
-      handleMainLibraryContextMenu,
-      handleImageClick,
-      requestThumbnails,
-      thumbnailAspectRatio,
-      groupBadgeInfo,
-      handleBackToLibrary,
-    ],
+    [developedBuffer, activePhoto.title, showStatus],
   );
 
-  const hasRoots = rootPaths && rootPaths.length > 0;
-  const hasMainContent = hasRoots || (activeView === 'editor' && !!selectedImage);
-
-  const shouldHideFolderTree = useCompactPanels || useWidePanels;
-  const isWgpuActive =
-    activeView === 'editor' && appSettings?.useWgpuRenderer !== false && !!selectedImage && wgpuPhase === 'live';
-  const useMacWindowShell = osPlatform === 'macos' && !appSettings?.decorations && !isWindowFullScreen && !isFullScreen;
-
-  const layoutSensors = useSensors(useSensor(PointerSensor, LAYOUT_SENSOR_OPTIONS));
-  const isDndDragging = useRef(false);
-  useEffect(() => {
-    const keepDragEscape = (event: KeyboardEvent) => {
-      if (event.code === 'Escape' && isDndDragging.current) event.stopPropagation();
-    };
-    document.addEventListener('keydown', keepDragEscape);
-    return () => document.removeEventListener('keydown', keepDragEscape);
+  const handleSelectLocale = useCallback((locale: Locale) => {
+    setWorkspace((prev) => ({ ...prev, locale }));
   }, []);
-  const handleDragStart = (e: any) => {
-    isDndDragging.current = true;
-    lastPointer = null;
-    window.addEventListener('pointermove', trackPointer, true);
-    setDragGrab(grabOf(e));
-    if (e.active.data.current?.type === 'layout-tab') {
-      setLayoutDragItem(e.active.data.current.panel as Panel);
-    } else if (String(e.active.data.current?.type).startsWith('video-') || e.active.data.current?.type === BIN_DRAG) {
-      const { label, icon, type } = e.active.data.current as
-        VideoDragData | { type: typeof BIN_DRAG; label: string; icon: VideoDragData['icon'] };
-      setActiveChipDrag({ label, icon, tile: type !== BIN_DRAG });
-    } else if (isNavigatorDrag(e.active.data.current)) {
-      const { label, icon } = e.active.data.current;
-      setActiveChipDrag({ label, icon, tile: false });
-    } else if (e.active.data.current?.type === 'library-image') {
-      const { path, paths } = e.active.data.current;
-      setActiveImageDragItem({ path, paths: draggedPaths(path, paths) });
-    }
-  };
-
-  const openHiddenSide = (region: PanelRegion) => {
-    if (region.startsWith('left') && !uiVisibility.leftPanel) {
-      setUI((state) => ({
-        uiVisibility: { ...state.uiVisibility, leftPanel: true },
-        leftPanelWidth: getReopenedPanelWidth(state.leftPanelWidth),
-      }));
-    } else if (region.startsWith('right') && !uiVisibility.rightPanel) {
-      setUI((state) => ({
-        uiVisibility: { ...state.uiVisibility, rightPanel: true },
-        rightPanelWidth: getReopenedPanelWidth(state.rightPanelWidth),
-      }));
-    }
-  };
-
-  const resetDragState = () => {
-    isDndDragging.current = false;
-    window.removeEventListener('pointermove', trackPointer, true);
-    setLayoutDragItem(null);
-    setActiveImageDragItem(null);
-    setActiveChipDrag(null);
-  };
-
-  const handleDragEnd = (e: any) => {
-    resetDragState();
-    const { active, over } = e;
-
-    if (active.data.current?.type === 'layout-tab' && over) {
-      const panel = active.data.current.panel as Panel;
-      const dropData = over.data.current;
-      if (dropData?.type === 'layout-region' || dropData?.type === 'layout-split') {
-        const target = dropData as LayoutDropData;
-        dropPanel(panel, {
-          region: target.region,
-          split: target.type === 'layout-split',
-          placement: getDropPlacement(target.side, over.rect, active.rect.current.translated),
-        });
-      } else if (dropData?.type === 'layout-bottom' && panel === Panel.Filmstrip) {
-        dockFilmstripToBottom();
-      }
-    }
-
-    if (appSettings?.hideCollapsedPanels && active.data.current?.type === 'layout-tab' && over?.data.current?.region) {
-      openHiddenSide(over.data.current.region as PanelRegion);
-    }
-
-    const isPoolTile = String(active.id).startsWith('media-pool-');
-
-    if (String(active.data.current?.type).startsWith('video-') && over?.data.current?.type === 'video-timeline') {
-      const point = dropPoint(e);
-      dropEffectOnTimeline(active.data.current as VideoDragData, point.x, point.y);
-    }
-
-    const dropFolder = over?.data.current?.type === 'folder' ? (over.data.current.path as string) : null;
-
-    if (!isPoolTile && active.data.current?.type === 'library-image') {
-      const paths = activeImageDragItem?.paths || [active.data.current.path];
-      if (dropFolder) handleFolderDrop(dropPoint(e), dropFolder, { paths });
-      else dropPhotosOnNavigator(paths, over?.data.current);
-    }
-
-    if (isNavigatorDrag(active.data.current)) {
-      const point = dropPoint(e);
-      if (active.data.current.type !== 'navigator-folder') {
-        dropNavigatorItem(active.data.current, over?.data.current, photoAtPoint(point.x, point.y));
-      } else if (dropFolder) {
-        handleFolderDrop(point, dropFolder, { folder: active.data.current.path });
-      }
-    }
-
-    if (active.data.current?.type === 'library-image' && over?.data.current?.type === 'video-timeline') {
-      const point = dropPoint(e);
-      dropMediaOnTimeline(activeImageDragItem?.paths || [active.data.current.path], point.x, point.y);
-    }
-
-    if (over?.data.current?.type === 'video-project') {
-      dropOnProject(active, over.data.current.path);
-    }
-  };
-
-  const ActiveOverlayIcon = activeLayoutDragItem ? PANEL_ICONS[activeLayoutDragItem] : null;
-  const shouldHideCollapsedPanels = appSettings?.hideCollapsedPanels && !activeLayoutDragItem;
-  const collapsedLeftWidth = shouldHideCollapsedPanels ? 0 : 48;
-  const collapsedRightWidth = shouldHideCollapsedPanels ? 0 : useWidePanels ? 58 : 48;
-  const effectiveLeftWidth = uiVisibility.leftPanel ? leftPanelWidth : collapsedLeftWidth;
-  const effectiveRightWidth = uiVisibility.rightPanel ? rightPanelWidth : collapsedRightWidth;
-  const hasLeftPanels = !shouldHideFolderTree && hasMainContent;
-  const panelsBesideViewer =
-    portraitLayout &&
-    videoKind === 'project' &&
-    activeView === 'editor' &&
-    !!selectedImage &&
-    (uiVisibility.rightPanel || (hasLeftPanels && uiVisibility.leftPanel)) &&
-    !useCompactPanels &&
-    !isFullScreen &&
-    hasMainContent;
-  const rightPanels = (fill: boolean) => (
-    <SidePanelArea
-      side="right"
-      width={effectiveRightWidth}
-      topRegion="rightTop"
-      bottomRegion="rightBottom"
-      renderPanel={renderAppPanel}
-      onWidthChange={createResizeHandler('right', effectiveRightWidth)}
-      onWidthReset={createResizeResetHandler('right')}
-      isResizing={isResizing}
-      showAdditionalTabs={useWidePanels}
-      fill={fill}
-    />
-  );
-  const leftPanels = (fill: boolean) => (
-    <SidePanelArea
-      side="left"
-      width={effectiveLeftWidth}
-      topRegion="leftTop"
-      bottomRegion="leftBottom"
-      renderPanel={renderAppPanel}
-      onWidthChange={createResizeHandler('left', effectiveLeftWidth)}
-      onWidthReset={createResizeResetHandler('left')}
-      isResizing={isResizing}
-      fill={fill}
-    />
-  );
-  const leftBesideViewer = panelsBesideViewer && hasLeftPanels;
 
   return (
-    <>
-      <ImageProcessingManager
-        transformWrapperRef={transformWrapperRef}
-        prevAdjustmentsRef={prevAdjustmentsRef}
-        previewJobIdRef={previewJobIdRef}
-        latestRenderedJobIdRef={latestRenderedJobIdRef}
-        currentResRef={currentResRef}
+    <div
+      className="flex h-screen w-screen flex-col overflow-hidden"
+      style={{
+        backgroundColor: 'var(--rr-bg-canvas)',
+        color: 'var(--rr-text-primary)',
+      }}
+    >
+      {/* Hidden local photo picker */}
+      <input
+        ref={openPhotoInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImportPhotoFile(file);
+          e.target.value = '';
+        }}
       />
-      <ImageLoaderManager cachedEditStateRef={cachedEditStateRef} />
-      <div
-        id={MODAL_ROOT_ID}
-        className={clsx(
-          'relative isolate flex flex-col h-screen font-sans text-text-primary overflow-hidden',
-          useMacWindowShell && 'macos-window-shell',
-        )}
+
+      {/* Sleek Obsidian Top Workstation Toolbar (Zero permanent Nimi status bars or badges) */}
+      <header
+        className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-3"
+        style={{
+          backgroundColor: 'var(--rr-bg-panel)',
+          borderColor: 'var(--rr-border)',
+        }}
       >
-        <div
-          ref={wgpuBackgroundRef}
-          className="pointer-events-none absolute inset-0 -z-10 bg-bg-primary"
-          style={{ clipPath: isWgpuActive ? 'var(--editor-viewport-clip, none)' : undefined }}
-        />
-        {!isAndroid && (
-          <div
-            className={clsx(
-              'shrink-0 overflow-hidden z-10000',
-              !isInstantTransition && 'transition-all duration-300 ease-in-out',
-              isFullScreen ? 'max-h-0 opacity-0 pointer-events-none' : 'max-h-15 opacity-100',
-            )}
-          >
-            {appSettings?.decorations || (!isWindowFullScreen && <TitleBar />)}
-          </div>
-        )}
-        <div
-          className={clsx(
-            'flex-1 flex flex-col min-h-0',
-            isLayoutReady && hasMainContent && !isInstantTransition && 'transition-all duration-300 ease-in-out',
-            [hasMainContent && (isFullScreen ? 'p-0 gap-0' : 'p-2 gap-2')],
-          )}
-        >
-          <DndContext
-            sensors={layoutSensors}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-            onDragCancel={resetDragState}
-            collisionDetection={layoutCollisionDetection}
-            measuring={DND_MEASURING}
-          >
-            <div className="flex flex-row grow h-full min-h-0">
-              {hasLeftPanels && !panelsBesideViewer && leftPanels(false)}
-              <div className="relative flex-1 flex flex-col min-w-0">
-                {selectedImage && externalEditSession && (
-                  <ExternalEditBar
-                    session={externalEditSession}
-                    isFinishing={isExternalEditFinishing}
-                    errorMessage={exportState.status === Status.Error ? exportState.errorMessage : ''}
-                    onDone={finishExternalEdit}
-                  />
-                )}
-                <div
-                  className={clsx(
-                    'flex-1 flex flex-col min-w-0 h-full',
-                    activeView === 'editor' && selectedImage ? 'flex' : 'hidden',
-                  )}
-                >
-                  {selectedImage && (
-                    <EditorView
-                      transformWrapperRef={transformWrapperRef}
-                      wgpuBackgroundRef={wgpuBackgroundRef}
-                      isResizing={isResizing}
-                      layoutMode={layoutMode}
-                      isAndroid={isAndroid}
-                      compactEditorPanelHeight={compactEditorPanelHeight}
-                      compactEditorPanelCollapsedHeight={compactEditorPanelCollapsedHeight}
-                      timelineMaxHeight={timelineMaxHeight}
-                      thumbnailAspectRatio={thumbnailAspectRatio}
-                      sortedImageList={sortedImageList}
-                      createResizeHandler={createResizeHandler}
-                      createResizeResetHandler={createResizeResetHandler}
-                      handleBackToLibrary={handleBackToLibrary}
-                      handleEditorContextMenu={handleEditorContextMenu}
-                      handleThumbnailContextMenu={handleThumbnailContextMenu}
-                      handleMainLibraryContextMenu={handleMainLibraryContextMenu}
-                      handleImageClick={handleImageClick}
-                      handleClearSelection={handleClearSelection}
-                      handleCopyAdjustments={handleCopyAdjustments}
-                      handlePasteAdjustments={handlePasteAdjustments}
-                      handleRate={handleRate}
-                      handleZoomChange={handleZoomChange}
-                      handlePanelSelect={handlePanelSelect}
-                      requestThumbnails={requestThumbnails}
-                      renderAppPanel={renderAppPanel}
-                      sidePanels={panelsBesideViewer ? rightPanels(uiVisibility.rightPanel) : null}
-                      rightPanelOpen={uiVisibility.rightPanel}
-                      leftPanels={leftBesideViewer ? leftPanels(uiVisibility.leftPanel) : null}
-                      leftPanelOpen={uiVisibility.leftPanel}
-                    />
-                  )}
-                </div>
-                <div
-                  className={clsx(
-                    'flex-1 flex flex-col min-w-0 h-full',
-                    activeView === 'editor' && selectedImage ? 'hidden' : 'flex',
-                  )}
-                >
-                  <LibraryView
-                    sortedImageList={sortedImageList}
-                    unfilteredCount={unfilteredCount}
-                    groupBadgeInfo={groupBadgeInfo}
-                    thumbnailSize={thumbnailSize}
-                    thumbnailAspectRatio={thumbnailAspectRatio}
-                    libraryViewMode={libraryViewMode}
-                    isAndroid={isAndroid}
-                    layoutMode={layoutMode}
-                    isResizing={isResizing}
-                    compactEditorPanelHeight={compactEditorPanelHeight}
-                    compactEditorPanelCollapsedHeight={compactEditorPanelCollapsedHeight}
-                    createResizeHandler={createResizeHandler}
-                    createResizeResetHandler={createResizeResetHandler}
-                    renderAppPanel={renderAppPanel}
-                    setThumbnailSize={setThumbnailSize}
-                    setThumbnailAspectRatio={setThumbnailAspectRatio}
-                    setLibraryViewMode={setLibraryViewMode}
-                    handleClearSelection={handleClearSelection}
-                    handleLibraryImageSingleClick={handleLibraryImageSingleClick}
-                    handleImageSelect={handleImageSelect}
-                    handleRate={handleRate}
-                    handleThumbnailContextMenu={handleThumbnailContextMenu}
-                    handleMainLibraryContextMenu={handleMainLibraryContextMenu}
-                    handleContinueSession={handleContinueSession}
-                    handleGoHome={handleGoHome}
-                    handleOpenFolder={handleOpenFolder}
-                    handleNavigateToFolder={handleNavigateToFolder}
-                    handleImportClick={handleImportClick}
-                    handleLibraryRefresh={handleLibraryRefresh}
-                    handleCopyAdjustments={handleCopyAdjustments}
-                    handlePasteAdjustments={handlePasteAdjustments}
-                    handleResetAdjustments={handleResetAdjustments}
-                    requestThumbnails={requestThumbnails}
-                  />
-                </div>
-                {isSettingsOpen && appSettings && hasMainContent && (
-                  <div className="absolute inset-0 z-50 flex bg-bg-secondary rounded-lg">
-                    <div className="w-full h-full flex flex-col p-4 lg:p-8 overflow-y-auto custom-scrollbar">
-                      <SettingsPanel
-                        appSettings={appSettings}
-                        onBack={() => setUI({ isSettingsOpen: false })}
-                        onLibraryRefresh={handleLibraryRefresh}
-                        onSettingsChange={handleSettingsChange}
-                        rootPaths={rootPaths}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-              {!useCompactPanels && hasMainContent && !panelsBesideViewer && rightPanels(false)}
+        {/* Brand + Active Photo Info */}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <RapidRawLogo size={26} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold tracking-tight">
+                {strings.appTitle}
+              </span>
+              <span
+                className="hidden truncate font-mono text-[11px] sm:inline"
+                style={{ color: 'var(--rr-text-muted)' }}
+              >
+                {activePhoto.filename}
+              </span>
             </div>
-            <DragOverlay dropAnimation={null}>
-              {activeLayoutDragItem && ActiveOverlayIcon ? (
-                <div className="w-10 h-10 bg-surface shadow-2xl rounded-md flex items-center justify-center text-text-primary ring-1 ring-border-color">
-                  <ActiveOverlayIcon size={20} />
-                </div>
-              ) : null}
-            </DragOverlay>
-            {(activeImageDragItem || activeChipDrag) && (
-              <CursorChip grab={dragGrab}>
-                <TimelineDragOverlay>
-                  {activeImageDragItem ? <ImageDragOverlayNode activeItem={activeImageDragItem} /> : null}
-                  {activeChipDrag?.tile ? (
-                    <ToolTileOverlay icon={activeChipDrag.icon} label={activeChipDrag.label} />
-                  ) : activeChipDrag ? (
-                    <DragChip>
-                      <div className="flex items-center gap-2 pl-2.5 pr-3.5 h-8 rounded-full bg-surface/95 backdrop-blur-sm shadow-xl ring-1 ring-border-color/60 text-text-primary text-[13px] font-medium whitespace-nowrap">
-                        <activeChipDrag.icon size={15} className="text-accent" />
-                        {activeChipDrag.label}
-                      </div>
-                    </DragChip>
-                  ) : null}
-                </TimelineDragOverlay>
-              </CursorChip>
-            )}
-            <FileDropTarget />
-            <LibraryFileDrop />
-          </DndContext>
+          </div>
         </div>
-        <ProjectThumbnails onRequestThumbnails={requestThumbnails} />
-        <AppModals
-          handleImageSelect={handleImageSelect}
-          handleMergeSettingsChange={handleMergeSettingsChange}
-          handleSaveMerge={handleSaveMerge}
-          handleStartMerge={handleStartMerge}
-          handleCreateFolder={handleCreateFolder}
-          handleRenameFolder={handleRenameFolder}
-          handleSaveRename={handleSaveRename}
-          handleStartImport={handleStartImport}
-          handleSaveCollage={handleSaveCollage}
-          handleCreateAlbumItem={handleCreateAlbumItem}
-          handleRenameAlbumItem={handleRenameAlbumItem}
+
+        {/* Center Darkroom Actions */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openPhotoInputRef.current?.click()}
+            className="flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-amber-500/60"
+            style={{
+              backgroundColor: 'var(--rr-bg-elevated)',
+              borderColor: 'var(--rr-border)',
+              color: 'var(--rr-text-primary)',
+            }}
+          >
+            <ImagePlus size={13} />
+            <span className="hidden md:inline">{strings.openPhoto}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSplitCompare((prev) => !prev)}
+            aria-pressed={splitCompare}
+            className="flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors"
+            style={{
+              backgroundColor: splitCompare ? 'var(--rr-accent-soft)' : 'var(--rr-bg-elevated)',
+              borderColor: splitCompare ? 'var(--rr-accent-border)' : 'var(--rr-border)',
+              color: splitCompare ? 'var(--rr-accent)' : 'var(--rr-text-primary)',
+            }}
+          >
+            <Columns2 size={13} />
+            <span className="hidden md:inline">{strings.splitCompare}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCreateVirtualCopy}
+            title={strings.newVirtualCopy}
+            className="flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-amber-500/60"
+            style={{
+              backgroundColor: 'var(--rr-bg-elevated)',
+              borderColor: 'var(--rr-border)',
+              color: 'var(--rr-text-primary)',
+            }}
+          >
+            <CopyPlus size={13} />
+            <span className="hidden lg:inline">{strings.virtualCopy}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetAdjustments}
+            title={strings.resetAll}
+            className="flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-amber-500/60"
+            style={{
+              backgroundColor: 'var(--rr-bg-elevated)',
+              borderColor: 'var(--rr-border)',
+              color: 'var(--rr-text-secondary)',
+            }}
+          >
+            <RotateCcw size={13} />
+            <span className="hidden lg:inline">{strings.resetAll}</span>
+          </button>
+
+          {/* 1-Click Developed PNG / JPEG Export Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+              className="flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-amber-500/60"
+              style={{
+                backgroundColor: 'var(--rr-bg-elevated)',
+                borderColor: 'var(--rr-border)',
+                color: 'var(--rr-text-primary)',
+              }}
+            >
+              <Download size={13} />
+              <span>{strings.exportPhoto}</span>
+            </button>
+
+            {exportMenuOpen && (
+              <div
+                className="absolute right-0 z-30 mt-1 w-40 rounded-md border p-1 shadow-xl"
+                style={{
+                  backgroundColor: 'var(--rr-bg-elevated)',
+                  borderColor: 'var(--rr-border-strong)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleExportDevelopedImage('png')}
+                  className="block w-full cursor-pointer rounded px-2.5 py-1.5 text-left text-xs hover:bg-amber-500/15"
+                  style={{ color: 'var(--rr-text-primary)' }}
+                >
+                  {strings.exportPng}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportDevelopedImage('jpeg')}
+                  className="block w-full cursor-pointer rounded px-2.5 py-1.5 text-left text-xs hover:bg-amber-500/15"
+                  style={{ color: 'var(--rr-text-primary)' }}
+                >
+                  {strings.exportJpeg}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Controls: Locale, Surface Theme, On-Demand AI Colorist Toggle */}
+        <div className="flex items-center gap-1.5">
+          <div
+            className="flex overflow-hidden rounded-md border text-[11px] font-medium"
+            style={{
+              borderColor: 'var(--rr-border)',
+              backgroundColor: 'var(--rr-bg-input)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => handleSelectLocale('en')}
+              className="cursor-pointer px-2 py-1"
+              style={{
+                backgroundColor:
+                  workspace.locale === 'en' ? 'var(--rr-bg-elevated)' : 'transparent',
+                color:
+                  workspace.locale === 'en' ? 'var(--rr-text-primary)' : 'var(--rr-text-muted)',
+              }}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectLocale('zh')}
+              className="cursor-pointer px-2 py-1"
+              style={{
+                backgroundColor:
+                  workspace.locale === 'zh' ? 'var(--rr-bg-elevated)' : 'transparent',
+                color:
+                  workspace.locale === 'zh' ? 'var(--rr-text-primary)' : 'var(--rr-text-muted)',
+              }}
+            >
+              中文
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? strings.lightTheme : strings.darkroomTheme}
+            aria-label={theme === 'dark' ? strings.lightTheme : strings.darkroomTheme}
+            className="flex cursor-pointer items-center justify-center rounded-md border p-1.5"
+            style={{
+              backgroundColor: 'var(--rr-bg-elevated)',
+              borderColor: 'var(--rr-border)',
+              color: 'var(--rr-text-secondary)',
+            }}
+          >
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+
+          <button
+            type="button"
+            data-testid="raw-open-ai-btn"
+            onClick={() => setAiDrawerOpen((prev) => !prev)}
+            className="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-95"
+            style={{
+              backgroundColor: 'var(--rr-accent)',
+              color: '#141518',
+            }}
+          >
+            <Sparkles size={13} />
+            <span>{strings.aiColorist}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main 3-Pane Workstation Body */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <LeftSidebar
+          photo={activePhoto}
+          presets={workspace.presets}
+          strings={strings}
+          onApplyPreset={handleApplyPreset}
+          onSaveCurrentAsPreset={handleSaveCurrentAsPreset}
+          onDeletePreset={handleDeletePreset}
+          onExportPresetXmp={handleExportPresetXmp}
+          onExportAllPresetsJson={handleExportAllPresetsJson}
+          onImportPresetFile={(file) => void handleImportPresetFile(file)}
+          onRestoreHistory={handleRestoreHistory}
+          onCreateVirtualCopy={handleCreateVirtualCopy}
+          onSelectVirtualCopy={handleSelectVirtualCopy}
+          onDeleteVirtualCopy={handleDeleteVirtualCopy}
+          statusBanner={statusBanner}
         />
-        <ToastContainer
-          position="bottom-right"
-          autoClose={5000}
-          hideProgressBar={false}
-          newestOnTop
-          closeOnClick
-          rtl={false}
-          pauseOnFocusLoss
-          draggable={false}
-          pauseOnHover
-          theme={isLightTheme ? 'light' : 'dark'}
-          transition={Slide}
-          toastClassName={() =>
-            clsx(
-              'relative flex min-h-16 p-4 rounded-lg justify-between overflow-hidden cursor-pointer mb-4',
-              'bg-surface! text-text-primary! border! border-border-color! shadow-2xl! w-[380px]! max-w-[calc(100vw-2rem)]!',
-            )
-          }
+
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <ViewportStage
+            photo={activePhoto}
+            sourceBuffer={sourceBuffer}
+            developedBuffer={developedBuffer}
+            splitCompare={splitCompare}
+            splitRatio={splitRatio}
+            activePresetName={activePresetName}
+            strings={strings}
+            onSplitRatioChange={setSplitRatio}
+            onDropPhotoFile={(file) => void handleImportPhotoFile(file)}
+          />
+
+          <FilmstripDock
+            photos={workspace.photos}
+            activePhotoId={activePhoto.id}
+            strings={strings}
+            onSelectPhoto={(id) =>
+              setWorkspace((prev) => ({ ...prev, activePhotoId: id }))
+            }
+            onTriggerOpenPhoto={() => openPhotoInputRef.current?.click()}
+          />
+        </div>
+
+        <DevelopPanel
+          adjustments={activePhoto.adjustments}
+          histogram={histogram}
+          strings={strings}
+          onChange={handleLiveAdjustmentsChange}
+          onCommit={handleCommitAdjustments}
         />
       </div>
-    </>
-  );
-}
 
-const AppWrapper = () => {
-  useEffect(() => {
-    useCloudStore.getState().initAuth();
-  }, []);
-
-  return (
-    <ContextMenuProvider>
-      <App />
-      <GlobalTooltip />
-    </ContextMenuProvider>
+      {/* On-Demand AI Darkroom Colorist Drawer */}
+      {aiDrawerOpen && (
+        <AiColoristDrawer
+          photo={activePhoto}
+          histogram={histogram}
+          locale={workspace.locale}
+          strings={strings}
+          requireRuntimeFn={requireRuntimeFn}
+          onApplyLookAndSavePreset={handleApplyAiLookAndSavePreset}
+          onClose={() => setAiDrawerOpen(false)}
+        />
+      )}
+    </div>
   );
 };
-
-export default AppWrapper;

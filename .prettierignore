@@ -1,9 +1,0 @@
-node_modules
-dist
-src-tauri/target
-src-tauri/gen
-src-tauri/rawler
-data
-src/components/modals/CollageVariants.tsx
-packaging/*-sources.json
-eslint-suppressions.json
