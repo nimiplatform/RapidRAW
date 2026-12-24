@@ -38,6 +38,6 @@ When connected to Nimi Runtime, RapidRAW passively provides the local integratio
 
 ## Help & Upstream Project
 
-- RapidRAW Nimi adaptation & issue tracker: https://github.com/nimiplatform/RapidRAW/issues
+- [Nimi fork](https://github.com/nimiplatform/RapidRAW) · [Report an issue](https://github.com/nimiplatform/nimi/issues)
 - Upstream RapidRAW project (AGPL-3.0 License): https://github.com/CyberTimon/RapidRAW
 - Upstream RapidRAW homepage: https://www.getrapidraw.com

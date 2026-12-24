@@ -1,3 +1,9 @@
+> **Independent Nimi adaptation** of [CyberTimon/RapidRAW](https://github.com/CyberTimon/RapidRAW)
+>
+> Nimi maintains this unofficial fork. No upstream endorsement is implied. [Report issues with this version to Nimi](https://github.com/nimiplatform/nimi/issues).
+>
+> Upstream maintainers are welcome to take over the integration. We honor requests to remove it even when the license allows continued use. [Adaptation policy](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 # RapidRAW (Nimi App)
 
 Local-first non-destructive photo darkroom workstation adapted from [CyberTimon/RapidRAW](https://github.com/CyberTimon/RapidRAW) (`AGPL-3.0`, upstream baseline commit `1443ffd`) for Nimi `managed-web` and `web` carriers.
